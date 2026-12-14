@@ -916,6 +916,54 @@ def test_find_end_of_listing_defensive_on_inflated_last_row():
     print("find-end-of-listing defensive clamp test OK")
 
 
+def test_merge_parts_sums_qty_weight_price_by_name():
+    """报关清单 requirement: parts with the same 名称 merge into one row.
+
+    Quantities sum; per-unit weight/price become a quantity-weighted average so
+    per-row totals (= per-unit x qty) and the sheet total row stay correct; a
+    None weight/price on every member stays None; type/unit keep the first value.
+    """
+    from cdf_helper.parser import Part, merge_parts
+    parts = [
+        Part("蝶阀", qty=2, weight=1.5, price=10.0, type="D341X", unit="个"),
+        Part("蝶阀", qty=3, weight=2.5, price=20.0, unit="个"),
+        Part("蝶阀", qty=5),                       # no weight/price on this one
+        Part("法兰", qty=4, weight=0.5, price=3.0, type="DN50"),
+    ]
+    merged = merge_parts(parts)
+    assert [p.name for p in merged] == ["蝶阀", "法兰"]
+
+    dv = merged[0]
+    assert dv.qty == 2 + 3 + 5  # 10
+    # weighted average weight = (1.5*2 + 2.5*3) / 10 = (3 + 7.5)/10 = 1.05
+    assert abs(dv.weight - 1.05) < 1e-9
+    # weighted average price = (10*2 + 20*3) / 10 = (20 + 60)/10 = 8.0
+    assert abs(dv.price - 8.0) < 1e-9
+    assert dv.type == "D341X"  # first non-empty
+    assert dv.unit == "个"
+
+    fl = merged[1]
+    assert fl.qty == 4
+    assert abs(fl.weight - 0.5) < 1e-9
+    assert fl.price == 3.0
+    assert fl.type == "DN50"
+    print("merge_parts test OK")
+
+
+def test_merge_parts_all_none_weight_stays_none():
+    from cdf_helper.parser import Part, merge_parts
+    parts = [
+        Part("泵", qty=2),
+        Part("泵", qty=3),
+    ]
+    merged = merge_parts(parts)
+    assert len(merged) == 1
+    assert merged[0].qty == 5
+    assert merged[0].weight is None
+    assert merged[0].price is None
+    print("merge_parts all-none weight test OK")
+
+
 
 if __name__ == "__main__":
     test_synthetic()

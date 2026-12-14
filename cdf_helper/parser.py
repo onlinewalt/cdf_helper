@@ -1654,13 +1654,63 @@ def parse_source(path, warn=None, cache=None) -> list:
     return parts
 
 
+def merge_parts(parts) -> list:
+    """Collapse parts sharing the same 名称 (``name``) into a single row.
+
+    The 报关清单 wants one row per distinct part; identical names must be
+    combined. Quantities are summed; the per-unit ``weight``/``price`` are
+    aggregated as a quantity-weighted average so the generated per-row totals
+    (``per-unit x qty``) and the sheet's total row stay correct:
+
+        merged.weight = sum(weight_i * qty_i) / sum(qty_i)
+
+    ``type`` (spec/model) and ``unit`` keep the first non-empty value. A None
+    weight/price on every member stays None (blank cell, not zero).
+
+    Merging is keyed on ``name`` alone — per the operator's requirement. Use a
+    name+type key here if different specs should stay separate rows.
+    """
+    grouped = OrderedDict()
+    for p in parts:
+        key = p.name
+        acc = grouped.get(key)
+        if acc is None:
+            grouped[key] = [p.qty, p.weight * p.qty if p.weight is not None else None,
+                            p.price * p.qty if p.price is not None else None,
+                            p.type, p.unit]
+            continue
+        acc[0] += p.qty  # sum qty
+        # accumulate qty-weighted totals so we can divide for the weighted average
+        if p.weight is not None and acc[1] is not None:
+            acc[1] += p.weight * p.qty
+        elif p.weight is not None and acc[1] is None:
+            acc[1] = p.weight * p.qty
+        if p.price is not None and acc[2] is not None:
+            acc[2] += p.price * p.qty
+        elif p.price is not None and acc[2] is None:
+            acc[2] = p.price * p.qty
+        if acc[3] is None and p.type is not None:
+            acc[3] = p.type
+        if acc[4] is None and p.unit is not None:
+            acc[4] = p.unit
+
+    merged = []
+    for key, (qty, wsum, psum, typ, unit) in grouped.items():
+        if wsum is not None and qty:
+            wsum /= qty
+        if psum is not None and qty:
+            psum /= qty
+        merged.append(Part(name=key, qty=qty, weight=wsum, price=psum, type=typ, unit=unit))
+    return merged
+
+
 def parse_sources(paths, warn=None, cache=None) -> list:
     """Parse one or more source files, merging all parts in order."""
     all_parts = []
     with _cache_scope(cache) as co:
         for p in paths:
             all_parts.extend(parse_source(p, warn=warn, cache=co))
-    return all_parts
+    return merge_parts(all_parts)
 
 
 def detect_vessel(paths, cache=None) -> Optional[str]:
